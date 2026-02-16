@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>AI数独 - 终极版</title>
+    <style>
+        :root {
+            --primary-color: #007bff;
+            --active-bg: #e1f0ff;
+            --error-color: #ff3b30;
+            --success-color: #34c759;
+            --bg-color: #f2f2f7;
+            --board-border: #000;
+            --thick-border-width: 2px;
+            --thin-border-color: #c6c6c8;
+            --max-board-width: 400px;
+        }
+
+        * { box-sizing: border-box; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+            margin: 0;
+            background-color: var(--bg-color);
+            height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        /* 顶部栏 */
+        .header {
+            background: #fff;
+            height: 54px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 16px;
+            border-bottom: 1px solid rgba(0,0,0,0.1);
+            flex-shrink: 0;
+            z-index: 20;
+            padding-top: env(safe-area-inset-top); /* 适配刘海屏 */
+            height: calc(54px + env(safe-area-inset-top));
+        }
+
+        .timer-display { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: #333; }
+        .header-controls { display: flex; gap: 12px; align-items: center; }
+        .icon-btn { background: none; border: none; font-size: 20px; color: var(--primary-color); padding: 4px; cursor: pointer;}
+
+        .error-pill {
+            background: #e5e5ea; padding: 4px 10px; border-radius: 12px;
+            font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+        }
+        .error-pill.danger { background: #ffdede; color: var(--error-color); }
+
+        /* 游戏区域 */
+        .game-area {
+            flex: 1; display: flex; align-items: center; justify-content: center; width: 100%; position: relative;
+        }
+
+        #game-board {
+            display: grid;
+            grid-template-columns: repeat(9, 1fr);
+            grid-template-rows: repeat(9, 1fr);
+            width: 96vw; max-width: var(--max-board-width);
+            aspect-ratio: 1/1;
+            background-color: #fff;
+            border: var(--thick-border-width) solid var(--board-border);
+            box-shadow: 0 8px 30px rgba(0,0,0,0.1);
+        }
+
+        /* 遮罩层 (暂停 & 结算 共用样式) */
+        .overlay {
+            position: absolute; inset: 0;
+            background: rgba(242, 242, 247, 0.95);
+            backdrop-filter: blur(10px);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+        }
+        .overlay h2 { margin: 0; font-size: 28px; color: #333; }
+
+        .stats-box {
+            background: #fff; padding: 20px; border-radius: 16px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08); width: 80%; max-width: 300px;
+        }
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 15px; color: #666; }
+        .stat-row.highlight { color: var(--primary-color); font-weight: 600; font-size: 17px; margin-top: 5px; margin-bottom: 15px; padding-bottom: 15px; border-bottom: 1px solid #eee; }
+        .stat-val { font-weight: 700; color: #000; font-variant-numeric: tabular-nums; }
+
+        .action-btn {
+            background: var(--primary-color); color: white; border: none;
+            padding: 14px 40px; border-radius: 30px; font-size: 17px; font-weight: 600;
+            box-shadow: 0 4px 15px rgba(0,123,255,0.3); cursor: pointer;
+        }
+        .action-btn:active { transform: scale(0.96); }
+
+        /* 单元格 */
+        .cell {
+            position: relative; display: flex; align-items: center; justify-content: center;
+            font-size: 22px; color: #000;
+            border-right: 1px solid var(--thin-border-color);
+            border-bottom: 1px solid var(--thin-border-color);
+            min-height: 0; width: 100%; height: 100%;
+        }
+        .cell:nth-child(3n) { border-right: var(--thick-border-width) solid var(--board-border); }
+        .cell:nth-child(9n) { border-right: none; }
+        .cell:nth-child(n+19):nth-child(-n+27), .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: var(--thick-border-width) solid var(--board-border); }
+        .cell:nth-child(n+73) { border-bottom: none; }
+
+        .cell.fixed { background-color: #f8f8fa; font-weight: 700; }
+        .cell.selected { background-color: #b3d7ff !important; }
+        .cell.related { background-color: #eef2f8; }
+        .cell.same-number { background-color: #9eccff !important; font-weight: 600; }
+        .cell.error { color: var(--error-color); background-color: #ffe5e5 !important; }
+
+        /* 笔记 */
+        .note-grid { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: 100%; pointer-events: none; }
+        .note-num { display: flex; align-items: center; justify-content: center; font-size: 8px; color: #777; line-height: 1; }
+        .note-num.highlight { color: var(--primary-color); font-weight: 900; background: rgba(0,123,255,0.1); }
+
+        /* 底部 */
+        .controls-panel {
+            background: #fff; padding: 10px; border-top: 1px solid rgba(0,0,0,0.1);
+            display: flex; flex-direction: column; gap: 10px;
+            box-shadow: 0 -4px 20px rgba(0,0,0,0.03); flex-shrink: 0; z-index: 20;
+        }
+        .tools-row { display: flex; gap: 8px; max-width: var(--max-board-width); margin: 0 auto; width: 100%; }
+        .tool-btn {
+            flex: 1; height: 42px; background: #f2f2f7; border-radius: 8px;
+            color: var(--primary-color); font-size: 14px; font-weight: 500;
+            border: none; display: flex; align-items: center; justify-content: center; gap: 4px;
+        }
+        .tool-btn.active { background: var(--primary-color); color: #fff; }
+
+        .keypad { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; max-width: var(--max-board-width); margin: 0 auto; width: 100%; }
+        .key-btn {
+            background: #fff; border: 1px solid #c6c6c8; border-radius: 6px;
+            height: 58px; display: flex; flex-direction: column; justify-content: flex-start;
+            align-items: center; padding-top: 4px; transition: transform 0.1s;
+        }
+        .key-btn:active { transform: scale(0.95); }
+        .key-btn span { font-size: 22px; color: var(--primary-color); line-height: 1.2; }
+        .key-btn.locked { background: var(--primary-color); border-color: var(--primary-color); box-shadow: 0 4px 8px rgba(0,122,255,0.3); }
+        .key-btn.locked span { color: #fff; }
+        .key-btn.completed { opacity: 0.4; border-color: transparent; background: #f2f2f7; }
+
+        .dots-container { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; width: 24px; margin-top: 4px; }
+        .dot { width: 4px; height: 4px; background-color: #c7c7cc; border-radius: 50%; }
+        .key-btn.locked .dot { background-color: rgba(255,255,255,0.7); }
+
+        #loading { position: fixed; inset: 0; background: rgba(255,255,255,0.9); z-index: 200; display: none; align-items: center; justify-content: center; flex-direction: column; }
+        .spinner { width: 30px; height: 30px; border: 3px solid #eee; border-top-color: var(--primary-color); border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 10px; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* iOS 启动错误提示 */
+        #ios-error {
+            position: fixed; top: 0; left: 0; right: 0; background: #ff3b30; color: white;
+            padding: 10px; font-size: 12px; text-align: center; z-index: 9999; display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="ios-error">iOS本地运行限制：请使用"RunJS" App或将其上传到网站运行</div>
+
+    <!-- 暂停遮罩 -->
+    <div id="pause-overlay" class="overlay">
+        <h2>已暂停</h2>
+        <button class="action-btn" onclick="togglePause(false)">继续游戏</button>
+    </div>
+
+    <!-- 结算/胜利遮罩 -->
+    <div id="result-overlay" class="overlay">
+        <h2 id="result-title">🎉 挑战成功!</h2>
+        <div class="stats-box">
+            <div class="stat-row highlight">
+                <span>本次用时</span><span class="stat-val" id="res-current" style="color:var(--primary-color)">00:00</span>
+            </div>
+            <div class="stat-row">
+                <span>历史最快</span><span class="stat-val" id="res-best">--:--</span>
+            </div>
+            <div class="stat-row">
+                <span>平均用时</span><span class="stat-val" id="res-avg">--:--</span>
+            </div>
+        </div>
+        <button class="action-btn" onclick="newGame()">再来一局</button>
+    </div>
+
+    <div id="loading"><div class="spinner"></div><span>生成逻辑关卡...</span></div>
+
+    <div class="header">
+        <div id="timer" class="timer-display">00:00</div>
+        <div class="header-controls">
+            <div id="error-display" class="error-pill">0/5</div>
+            <button class="icon-btn" onclick="togglePause(true)">⏸</button>
+            <button class="icon-btn" onclick="newGame()">↻</button>
+        </div>
+    </div>
+
+    <div class="game-area">
+        <div id="game-board"></div>
+    </div>
+
+    <div class="controls-panel">
+        <div class="tools-row">
+            <button id="btn-note" class="tool-btn" onclick="toggleNoteMode()">✎ 笔记</button>
+            <button class="tool-btn" onclick="autoNote()">✨ 全标</button>
+            <button class="tool-btn" onclick="fillSingleNotes()">⚡ 唯余</button>
+            <button id="btn-eraser" class="tool-btn" style="color:var(--error-color)" onclick="handleEraser()">⌫ 擦除</button>
+        </div>
+        <div class="keypad" id="keypad"></div>
+    </div>
+
+    <script>
+        // 全局错误捕获，防止iOS白屏没有任何提示
+        window.onerror = function(msg, url, line) {
+            // alert("游戏加载错误: " + msg); // 调试用
+            // 如果是localStorage错误，静默处理
+        };
+
+        // 核心变量
+        let initialPuzzle=[], solutionBoard=[], currentBoard=[], notesBoard=[];
+        let selectedCellIndex=-1, lockedNumber=null, isNoteMode=false;
+        let errorCount=0, isGameOver=false, isPaused=false;
+        const MAX_ERRORS=5;
+
+        // 计时与统计
+        let timerSeconds=0, timerInterval=null, lastActionTime=Date.now();
+        const STATS_KEY = 'sudoku_stats_v2';
+        const AUTO_PAUSE_DELAY = 60000;
+
+        const els = {
+            board: document.getElementById('game-board'),
+            keypad: document.getElementById('keypad'),
+            error: document.getElementById('error-display'),
+            timer: document.getElementById('timer'),
+            pauseOverlay: document.getElementById('pause-overlay'),
+            resultOverlay: document.getElementById('result-overlay'),
+            resultTitle: document.getElementById('result-title'),
+            resCurrent: document.getElementById('res-current'),
+            resBest: document.getElementById('res-best'),
+            resAvg: document.getElementById('res-avg'),
+            loading: document.getElementById('loading'),
+            btnNote: document.getElementById('btn-note'),
+            btnEraser: document.getElementById('btn-eraser')
+        };
+
+        function init() { 
+            // iOS 兼容性检查
+            try {
+                initKeypad(); 
+                newGame(); 
+                // 绑定触摸事件，解决iOS点击延迟
+                document.addEventListener('touchstart', function(){}, {passive: true});
+                document.addEventListener('click', resetActivity);
+            } catch(e) {
+                console.error(e);
+                document.getElementById('ios-error').style.display = 'block';
+            }
+        }
+
+        // 震动封装 - iOS Safari 实际上不支持 navigator.vibrate，这里是为了兼容Android
+        function vibrate(type) {
+            if (navigator.vibrate) {
+                if (type === 'error') navigator.vibrate(300);
+                if (type === 'win') navigator.vibrate([100, 50, 100, 50, 200]);
+                if (type === 'tap') navigator.vibrate(15);
+            }
+        }
+
+        // 计时器
+        function startTimer() { stopTimer(); timerSeconds=0; updateTimerDisplay(); resumeTimer(); }
+        function resumeTimer() {
+            if(timerInterval) return;
+            timerInterval = setInterval(() => {
+                timerSeconds++;
+                updateTimerDisplay();
+                if(!isPaused && !isGameOver && Date.now() - lastActionTime > AUTO_PAUSE_DELAY) togglePause(true);
+            }, 1000);
+            resetActivity();
+        }
+        function stopTimer() { clearInterval(timerInterval); timerInterval=null; }
+        function updateTimerDisplay() { els.timer.textContent = formatTime(timerSeconds); }
+        function resetActivity() { lastActionTime = Date.now(); }
+        function formatTime(s) {
+            if(s==null) return "--:--";
+            return `${Math.floor(s/60).toString().padStart(2,'0')}:${Math.floor(s%60).toString().padStart(2,'0')}`;
+        }
+
+        // 暂停控制
+        function togglePause(state) {
+            if(isGameOver) return;
+            isPaused = state;
+            els.pauseOverlay.style.display = state ? 'flex' : 'none';
+            state ? stopTimer() : resumeTimer();
+        }
+
+        // 统计数据 - 增加 Try-Catch 防止 Safari 隐私模式报错
+        function getStats() {
+            try {
+                const d = localStorage.getItem(STATS_KEY);
+                return d ? JSON.parse(d) : { best: null, totalGames: 0, totalTime: 0 };
+            } catch(e) {
+                return { best: null, totalGames: 0, totalTime: 0 };
+            }
+        }
+        function saveStats(win) {
+            if(!win) return;
+            try {
+                const s = getStats();
+                if(s.best === null || timerSeconds < s.best) s.best = timerSeconds;
+                s.totalGames++; s.totalTime += timerSeconds;
+                localStorage.setItem(STATS_KEY, JSON.stringify(s));
+            } catch(e) {
+                console.log("Storage failed");
+            }
+        }
+
+        // 游戏核心交互
+        function handleCellClick(idx) {
+            if(isGameOver||isPaused) return;
+            resetActivity();
+            if(lockedNumber !== null) {
+                if(initialPuzzle[idx]!==0) return;
+                let val = (lockedNumber==='eraser') ? 0 : lockedNumber;
+                if(currentBoard[idx]===val) return;
+                updateCell(idx, val);
+            }
+            selectedCellIndex = idx;
+            drawBoard();
+        }
+
+        function handleInput(num) {
+            if(isGameOver||isPaused) return;
+            vibrate('tap');
+            resetActivity();
+            if(selectedCellIndex!==-1 && lockedNumber===null) {
+                if(initialPuzzle[selectedCellIndex]!==0) return;
+                updateCell(selectedCellIndex, num);
+            } else {
+                toggleLock(num);
+            }
+        }
+
+        function handleEraser() {
+            if(isGameOver||isPaused) return;
+            vibrate('tap');
+            resetActivity();
+            if(selectedCellIndex!==-1 && lockedNumber===null) {
+                if(initialPuzzle[selectedCellIndex]===0) updateCell(selectedCellIndex, 0);
+            } else {
+                toggleLock('eraser');
+            }
+        }
+
+        function toggleLock(val) {
+            lockedNumber = (lockedNumber===val) ? null : val;
+            selectedCellIndex = -1;
+            if(lockedNumber!==null && isNoteMode) isNoteMode=false;
+            drawBoard();
+        }
+
+        function updateCell(idx, val) {
+            if(val===0) {
+                currentBoard[idx]=0; notesBoard[idx].clear(); drawBoard(); return;
+            }
+            if(isNoteMode) {
+                const n = notesBoard[idx]; n.has(val) ? n.delete(val) : n.add(val); drawBoard();
+            } else {
+                currentBoard[idx]=val; notesBoard[idx].clear();
+                if(val !== solutionBoard[idx]) {
+                    vibrate('error'); // 错误震动
+                    errorCount++;
+                    els.error.textContent = `${errorCount}/5`;
+                    els.error.classList.add('danger');
+                    if(errorCount>=MAX_ERRORS) endGame(false);
+                } else {
+                    cleanNotes(idx, val);
+                    if(!currentBoard.includes(0)) endGame(true);
+                }
+                drawBoard();
+            }
+        }
+
+        function endGame(win) {
+            isGameOver = true;
+            stopTimer();
+            els.pauseOverlay.style.display = 'none';
+
+            if(win) {
+                vibrate('win');
+                saveStats(true);
+                const s = getStats();
+                els.resultTitle.textContent = "🎉 挑战成功!";
+                els.resultTitle.style.color = "#333";
+                els.resCurrent.textContent = formatTime(timerSeconds);
+                els.resBest.textContent = formatTime(s.best);
+                els.resAvg.textContent = formatTime(s.totalGames ? s.totalTime/s.totalGames : 0);
+                els.resultOverlay.style.display = 'flex';
+            } else {
+                vibrate('error');
+                els.resultTitle.textContent = "💔 挑战失败";
+                els.resultTitle.style.color = "#ff3b30";
+                els.resCurrent.textContent = "--:--";
+                els.resBest.textContent = "--:--";
+                els.resAvg.textContent = "--:--";
+                els.resultOverlay.style.display = 'flex';
+            }
+        }
+
+        function newGame() {
+            els.loading.style.display = 'flex';
+            els.resultOverlay.style.display = 'none';
+            els.pauseOverlay.style.display = 'none';
+            stopTimer();
+
+            setTimeout(() => {
+                let b = Array(81).fill(0);
+                fillBox(b,0,0); fillBox(b,3,3); fillBox(b,6,6);
+                solve(b);
+                solutionBoard = [...b];
+
+                let p = [...b];
+                // 挖洞逻辑 (保持唯一解)
+                let pos = Array.from({length:81},(_,i)=>i).sort(()=>Math.random()-.5);
+                for(let i of pos) {
+                    let bak=p[i]; p[i]=0;
+                    let c=0; solveCount([...p], n=>c=n, 2);
+                    if(c!==1) p[i]=bak;
+                    if(p.filter(x=>x).length <= 26) break;
+                }
+
+                initialPuzzle = [...p]; currentBoard = [...p];
+                notesBoard = Array.from({length:81},()=>new Set());
+                errorCount = 0;
+                els.error.textContent = "0/5";
+                els.error.classList.remove('danger');
+                isGameOver = false; isPaused = false;
+                lockedNumber = null; selectedCellIndex = -1;
+
+                drawBoard();
+                els.loading.style.display = 'none';
+                startTimer();
+            }, 50);
+        }
+
+        // 渲染与逻辑辅助
+        function initKeypad() {
+            els.keypad.innerHTML = '';
+            for(let i=1; i<=9; i++) {
+                let d = document.createElement('div');
+                d.className='key-btn'; d.id=`key-${i}`;
+                d.innerHTML=`<span>${i}</span><div class="dots-container" id="dots-${i}"></div>`;
+                d.onclick=(e)=>{e.stopPropagation(); handleInput(i);};
+                els.keypad.appendChild(d);
+            }
+        }
+
+        function drawBoard() {
+            els.board.innerHTML = '';
+            let hl = lockedNumber==='eraser' ? 0 : lockedNumber;
+            if(hl===null && selectedCellIndex!==-1) hl = currentBoard[selectedCellIndex];
+
+            currentBoard.forEach((n, i) => {
+                let c = document.createElement('div');
+                c.className = 'cell';
+                if(initialPuzzle[i]) c.classList.add('fixed');
+                if(i===selectedCellIndex) c.classList.add('selected');
+                else if(lockedNumber===null && selectedCellIndex!==-1 && isRelated(selectedCellIndex,i)) c.classList.add('related');
+
+                if(n) {
+                    c.textContent = n;
+                    if(n===hl) c.classList.add('same-number');
+                    if(initialPuzzle[i]===0 && n!==solutionBoard[i]) c.classList.add('error');
+                } else {
+                    let ng = document.createElement('div'); ng.className='note-grid';
+                    for(let k=1; k<=9; k++) {
+                        let s=document.createElement('span'); s.className='note-num';
+                        if(notesBoard[i].has(k)) { s.textContent=k; if(k===hl) s.classList.add('highlight'); }
+                        ng.appendChild(s);
+                    }
+                    c.appendChild(ng);
+                }
+                c.onclick=(e)=>{e.stopPropagation(); handleCellClick(i);};
+                els.board.appendChild(c);
+            });
+            updateUI();
+        }
+
+        function updateUI() {
+            els.btnNote.classList.toggle('active', isNoteMode);
+            els.btnEraser.classList.toggle('active', lockedNumber==='eraser');
+            let cnt = Array(10).fill(0);
+            currentBoard.forEach(x => {if(x) cnt[x]++});
+            for(let i=1; i<=9; i++) {
+                let k=document.getElementById(`key-${i}`), d=document.getElementById(`dots-${i}`), rem=9-cnt[i];
+                k.className = `key-btn ${lockedNumber===i?'locked':''} ${rem<=0?'completed':''}`;
+                d.innerHTML='';
+                if(rem>0) for(let j=0; j<rem; j++) d.appendChild(document.createElement('div')).className='dot';
+                else if(lockedNumber===i) lockedNumber=null;
+            }
+        }
+
+        // 算法辅助
+        function toggleNoteMode(){ isNoteMode=!isNoteMode; if(isNoteMode) lockedNumber=null; drawBoard(); }
+        function isRelated(a,b){ let ra=Math.floor(a/9), ca=a%9, rb=Math.floor(b/9), cb=b%9; return ra===rb||ca===cb||(Math.floor(ra/3)===Math.floor(rb/3)&&Math.floor(ca/3)===Math.floor(cb/3)); }
+        function cleanNotes(i,n){ for(let x=0; x<81; x++) if(!currentBoard[x] && isRelated(i,x)) notesBoard[x].delete(n); }
+        function solve(b){ let i=b.indexOf(0); if(i<0)return true; for(let n=1;n<=9;n++) if(isValid(b,i,n)){b[i]=n;if(solve(b))return true;b[i]=0;} return false; }
+        function solveCount(b,cb,l){ let c=0; (function _s(i){ if(c>=l)return; if(i===81){c++;return} if(b[i]){_s(i+1);return} for(let n=1;n<=9;n++) if(isValid(b,i,n)){b[i]=n;_s(i+1);b[i]=0;if(c>=l)return} })(0); cb(c); }
+        function isValid(b,i,n){ let r=Math.floor(i/9),c=i%9,sr=Math.floor(r/3)*3,sc=Math.floor(c/3)*3; for(let x=0;x<9;x++) if(b[r*9+x]===n||b[x*9+c]===n)return false; for(let x=0;x<3;x++) for(let y=0;y<3;y++) if(b[(sr+x)*9+(sc+y)]===n)return false; return true; }
+        function fillBox(b,r,c){ let n=[1,2,3,4,5,6,7,8,9].sort(()=>Math.random()-.5); for(let i=0;i<9;i++) b[(r+Math.floor(i/3))*9+(c+i%3)]=n[i]; }
+        function autoNote(){ if(isGameOver||isPaused)return; for(let i=0;i<81;i++) if(!currentBoard[i]){notesBoard[i].clear(); for(let n=1;n<=9;n++) if(isValid(currentBoard,i,n)) notesBoard[i].add(n);} drawBoard(); }
+        function fillSingleNotes(){ if(isGameOver||isPaused)return; for(let i=0;i<81;i++) if(!currentBoard[i] && notesBoard[i].size===1){let n=[...notesBoard[i]][0]; if(n===solutionBoard[i]){currentBoard[i]=n; cleanNotes(i,n);}} if(!currentBoard.includes(0)) endGame(true); drawBoard(); }
+
+        init();
+    </script>
+</body>
+</html>
